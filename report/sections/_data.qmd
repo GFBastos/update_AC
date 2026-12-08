@@ -1,0 +1,84 @@
+# Data {#sec-data}
+
+## Source
+
+The data come from the **Swiss Household Panel (SHP)**, managed by FORS and distributed through SWISSUbase [@shpdata; @tillmann2022]. The analysis uses the annual individual and household files of *Living in Switzerland*, Waves 1–26 (1999–2024), in Stata (`.dta`) format. Each wave contains an individual file (one row per person) and a household file (one row per household).
+
+**Available waves.** The overall job satisfaction question (*"Satisfaction: job in general"*, 0 = not at all satisfied, 10 = completely satisfied) was asked in 1999 and every year from 2004 to 2024, but **not in 2000–2003**: in those years the questionnaire only included satisfaction with work conditions and work atmosphere. The analysis therefore covers the **continuous period 2004–2024 (21 waves)**. The single 1999 wave is not used, because it is separated from the rest of the series by a four-year gap and lies outside all event windows.
+
+## Preparation
+
+The full preparation is documented in the data preparation notebook (see [Appendix B](#sec-appendix-code)). For each wave, the preparation steps are:
+
+1. selecting the needed variables and giving them the **same names across waves** (the SHP adds the two-digit year to most variable names, e.g. `p24w228` for job satisfaction in 2024);
+2. **merging the household file** (region and canton of residence) using the household identifier; every person found their household, and no rows were added or lost;
+3. stacking all waves into **one dataset of 305,462 person-year records**;
+4. recoding the SHP **missing-value codes** (negative values from −1 to −9, e.g. *does not know*, *no answer*, *inapplicable*) as missing.
+
+## Analysis sample
+
+Job satisfaction is only asked to people who are currently working, and only respondents of the individual questionnaire answer it. The sample keeps **employed respondents** (SHP status codes 1–3 = paid work, 5 = family company, 6 = protected workshop) with a valid job satisfaction answer and a valid occupational group (@tbl-sample).
+
+| Step | Records |
+|:---|---:|
+| All person-year records, 2004–2024 | 305,462 |
+| … with a valid job satisfaction answer | 127,301 |
+| − not employed according to their status (e.g. apprentices and students in training, retired people) | −21,054 |
+| − employed, but no occupational group | −1,561 |
+| **Analysis sample** | **104,686** |
+
+: Construction of the analysis sample. {#tbl-sample}
+
+The final sample contains **104,686 observations from 18,398 different people**. The main variables are summarised in @tbl-variables.
+
+| Variable | Description |
+|:---|:---|
+| `job_satisfaction` | Satisfaction with the job in general, 0 (not at all) to 10 (completely) |
+| `occupation_name` | ISCO-08 major group (9 groups; Armed Forces kept but excluded from comparisons) |
+| `age_group` | Under 25, 25–34, 35–44, 45–54, 55–64, 65+ |
+| `sex_name` | Man, woman (category "other": 1 observation, excluded from comparisons) |
+| `region_name` | Seven Swiss regions of residence (Lake Geneva, Mittelland, Northwestern Switzerland, Zurich, Eastern Switzerland, Central Switzerland, Ticino) |
+| `event`, `phase` | Event window (financial crisis 2008–2010, franc shock 2014–2016, COVID-19 2019–2021) and phase (year before, event year, year after) |
+| `person_id`, `year` | Person identifier and survey year |
+
+: Main variables of the analysis dataset. {#tbl-variables}
+
+## Data quality checks
+
+- **Duplicates:** there are no duplicate person-year records.
+- **Scale:** all satisfaction values are integers from 0 to 10, matching the SHP labels; no special codes remain.
+- **Occupational groups:** the occupational group follows the **ISCO-08 major groups**. The SHP labels are identical in 2004 and 2024, and the share of each group changes only gradually: the largest year-to-year change is 1.8 percentage points (Clerical support, 2013 → 2014). Over the period, the share of Professionals grows from 29.5% to 38.0%, while Clerical support falls from 16.0% to 11.6% (@tbl-occ-shares). The groups are therefore considered comparable over time.
+- **Small groups:** Armed Forces (109 observations, 0.1%) and sex "other" (1 observation) are kept in the dataset. Armed Forces are left out of the descriptive group comparisons only, because a mean over so few answers (between 3 and 11 per year) is not reliable; they are included in all regression models of @sec-analysis, where their small size simply shows as a wide confidence interval. The single observation with sex "other" cannot be analysed as a group and is excluded.
+- **Age:** age ranges from 15 to 91 (mean 45.8); only 2 observations have no age.
+
+## Panel structure
+
+People answer on average in **5.7 waves** (median 4); 23% answer only once and 422 people answer in all 21 waves. Observations of the same person are therefore **not independent**, which has to be taken into account in statistical tests (@sec-analysis). In addition, the SHP added **new refreshment samples** that answered the job satisfaction question from **2014** (SHP_III) and **2020** (SHP_IV), so the composition of the sample changes in those years (@fig-obs-per-year). Finally, region refers to where respondents **live**, not where they work, so it is only an approximation of the regional labour market.
+
+## Additional variables for the analysis {#sec-extra-vars}
+
+The exploratory analysis compares groups defined by occupation and demographics. To understand *what* is associated with job satisfaction, the analysis (@sec-analysis) adds eleven job and person characteristics from the same SHP person files (the satisfaction facets in the last rows of @tbl-extra-vars were already part of the prepared dataset). They are read wave by wave and merged on person and year (one-to-one; the number of observations is unchanged), using `src/shp_extra_variables.py`.
+
+| Variable | Description | Missing |
+|:---|:---|---:|
+| `contract` | Permanent, fixed-term or self-employed | 1.6% |
+| `supervises` | Job with supervisory tasks | 3.4% |
+| `hours_week`, `hours_irregular` | Hours worked per week; number of hours varies | 0.9% |
+| `commute_min` | Commuting time, minutes per day (0 = works at home) | 2.4% |
+| `log_income` | Yearly gross work income (log CHF) | 8.8% |
+| `education_years` | Years of education | 0.0% |
+| `work_stress` | Work conditions: stress (yes / no) | 0.8% |
+| `exhausted` | Too exhausted after work to do other things (0–10) | 1.6% |
+| `unemployment_risk` | Perceived risk of unemployment in the next 12 months (0–10) | 1.1% |
+| `health` | Self-rated health (1 = not well at all, 5 = very well) | 0.0% |
+| `sat_income` … `sat_interest` | Satisfaction with income, working conditions, work atmosphere and interest in tasks (0–10, all years) | 0–5% |
+| `sat_superiors`, `sat_promotion` | Satisfaction with the relationship with superiors and with promotion opportunities (0–10, from 2014) | 10%, 28% (from 2014) |
+
+: Additional variables used in the analysis (share missing in the analysis sample). {#tbl-extra-vars}
+
+The value labels of every variable were compared across all 21 waves before recoding, which led to the following decisions:
+
+- **Two candidate variables were left out** because they are not comparable over time: the *position* question (management / supervision / production) changed its categories in 2007, and the question on *public or private employer* was skipped for a share of employees that varies strongly between years (22% in 2004, 4% in 2009, 12% in 2020).
+- **"Inapplicable" is not treated as missing.** The contract question is not asked to the self-employed, who make up 73% of Agriculture. Instead of losing them, `contract` gets its own *Self-employed* category.
+- **Two missing codes are recoded because they carry information:** a commuting time coded "working at home" becomes 0 minutes (56% of agricultural workers), and working hours coded "number of hours vary" receive the median plus the indicator `hours_irregular`.
+- **Extreme values are capped:** hours and commuting time at their 99.5th percentile (one answer reports 887 minutes of commuting per day), income at its 0.5th and 99.5th percentiles before the log.

@@ -1,0 +1,195 @@
+# Exploratory analysis {#sec-eda}
+
+Following the feedback on the project proposal, job satisfaction is examined **one dimension at a time**. All values are **unweighted means** over all person-year observations. Because all averages lie close together on the 0–10 scale, the axes of the group comparisons are **zoomed**: differences that look large on the figures are small on the full scale. A check with the SHP cross-sectional survey weights (`Analysis_SurveyWeights.ipynb`) gives levels that are on average 0.07 points lower, because the sample is slightly more satisfied than the population, but the same downward trend and the same main differences between groups. The figures are descriptive; the multivariate analysis follows in @sec-analysis.
+
+```{python}
+#| label: setup
+#| code-summary: "Code: load the clean dataset and set the figure style"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
+
+# Clean dataset created by the data preparation notebook
+data = pd.read_pickle("../data/processed/shp_analysis_2004_2024.pkl")
+
+# Common, colourblind-safe style for all figures
+BLUE, ORANGE, AQUA = '#2a78d6', '#eb6834', '#1baf7a'
+INK, INK_2, GRID, SHADE = '#0b0b0b', '#52514e', '#e4e3df', '#f0efec'
+plt.rcParams.update({
+    'figure.dpi': 110, 'font.size': 10, 'text.color': INK,
+    'axes.edgecolor': INK_2, 'axes.labelcolor': INK_2,
+    'axes.spines.top': False, 'axes.spines.right': False,
+    'xtick.color': INK_2, 'ytick.color': INK_2,
+    'axes.grid': True, 'grid.color': GRID, 'grid.linewidth': 0.8, 'axes.axisbelow': True,
+})
+SAT_LABEL = 'Mean job satisfaction (0–10)  [axis zoomed]'
+
+def dot_plot(means, sort=True, width=7.5):
+    """One dot per group, value written next to it. Axis zoomed on the data range."""
+    means = means.sort_values() if sort else means[::-1]
+    fig, ax = plt.subplots(figsize=(width, 0.42 * len(means) + 1.1))
+    ax.plot(means.values, means.index.astype(str), 'o', color=BLUE, markersize=9)
+    for y, v in enumerate(means.values):
+        ax.text(v + 0.03, y, f'{v:.2f}', va='center', color=INK_2, fontsize=9)
+    ax.set_xlim(means.min() - 0.2, means.max() + 0.25)
+    ax.grid(axis='y', visible=False)
+    ax.set_xlabel(SAT_LABEL)
+    fig.tight_layout()
+    plt.show()
+```
+
+## Job satisfaction over time
+
+```{python}
+#| label: fig-trend
+#| fig-cap: "Mean job satisfaction per year, 2004–2024. The three event windows are shaded."
+per_year = data.groupby('year')['job_satisfaction'].mean()
+
+fig, ax = plt.subplots(figsize=(9, 4))
+low, high = per_year.min() - 0.15, per_year.max() + 0.2
+for start, end, name in [(2008, 2010, 'Financial crisis'), (2014, 2016, 'Franc shock'),
+                         (2019, 2021, 'COVID-19')]:
+    ax.axvspan(start - 0.5, end + 0.5, color=SHADE, zorder=0)
+    ax.text((start + end) / 2, high - 0.02, name, ha='center', va='top', color=INK_2, fontsize=9)
+ax.plot(per_year.index, per_year.values, color=BLUE, linewidth=2, marker='o', markersize=5)
+ax.set_ylim(low, high)
+ax.set_xticks(range(2004, 2025, 2))
+ax.grid(axis='x', visible=False)
+ax.set_ylabel('Mean job satisfaction  [axis zoomed]')
+fig.tight_layout()
+plt.show()
+```
+
+Mean job satisfaction is high in every year (between **7.79** and **8.20**) and **slowly decreases** over the period, from 8.20 in 2004 to 7.79 in 2024: about **0.4 points** in total, or roughly 0.02 points per year (@fig-trend). The decline is not perfectly smooth: there are two upward jumps, in **2014** (7.95 → 8.03) and **2020** (7.83 → 7.92), each followed by a return to the downward trend. These are exactly the two years in which **new SHP samples joined** the panel, so they most likely reflect the change in respondents rather than real changes in satisfaction (confirmed for the same persons in @sec-events).
+
+## Job satisfaction by occupational group
+
+```{python}
+#| label: fig-occupation
+#| fig-cap: "Mean job satisfaction by occupational group (ISCO-08 major groups; Armed Forces excluded)."
+occ = (data.loc[~data['armed_forces']]
+           .groupby('occupation_name', observed=True)['job_satisfaction'].mean())
+dot_plot(occ)
+```
+
+The most satisfied group is **Agriculture** (8.27) and the least satisfied is **Clerical support** (7.77), a difference of **0.50 points** (@fig-occupation). Agriculture, Managers (8.07) and Service & sales (8.01) are above 8; many agricultural workers are self-employed farmers, and managers also have a lot of control over their work, which suggests that **autonomy** may play a role. The lowest groups (Clerical support, Machine operators 7.78, Elementary occupations 7.84) are mostly **routine jobs**. Professionals (7.96) and Technicians (7.93) lie in between, so the ranking does not simply follow the skill level of the occupation.
+
+## Job satisfaction by age group and sex
+
+```{python}
+#| label: fig-demographics
+#| fig-cap: "Mean job satisfaction by age group and by sex."
+#| fig-subcap:
+#|   - "By age group"
+#|   - "By sex (category 'other' excluded: 1 observation)"
+#| layout-ncol: 2
+age = data.groupby('age_group', observed=True)['job_satisfaction'].mean()
+dot_plot(age, sort=False, width=5)
+
+sex = (data.loc[data['sex_name'] != 'Other']
+           .groupby('sex_name', observed=True)['job_satisfaction'].mean())
+dot_plot(sex, width=5)
+```
+
+Job satisfaction **increases with age** (@fig-demographics-1). It is lowest and almost equal in the two youngest groups (7.68 under 25, 7.67 at 25–34), then rises steadily to 8.13 at 55–64 and **8.74** at 65+. The low point in the late twenties and thirties is consistent with the U-shaped relationship between age and job satisfaction found in earlier research [@clark1996age]. Workers aged 65+ are a selected group (people who chose to keep working after retirement age), which likely explains part of their very high satisfaction. Women report a mean of **7.98** and men **7.90** (@fig-demographics-2): a difference of only **0.08 points**, the smallest of all dimensions, in line with the finding that women tend to report slightly higher job satisfaction than men [@clark1997].
+
+## Job satisfaction by region
+
+```{python}
+#| label: fig-region
+#| fig-cap: "Mean job satisfaction by region of residence."
+reg = data.groupby('region_name', observed=True)['job_satisfaction'].mean()
+dot_plot(reg)
+```
+
+Regional differences are **moderate** (@fig-region): the highest means are in Eastern Switzerland (8.09) and Central Switzerland (8.08), the lowest in **Lake Geneva** (7.77), a difference of about **0.32 points**. The other regions lie close together between 7.89 and 7.96; the French-speaking Lake Geneva region stands out, while Ticino (7.89) is only slightly below the German-speaking regions. Since region refers to where people live, part of these differences may come from differences in the occupations and ages of the people living in each region.
+
+## Job satisfaction around the economic events
+
+```{python}
+#| label: fig-events
+#| fig-cap: "Mean job satisfaction in the year before, the event year and the year after each economic event."
+ev = (data.dropna(subset=['event'])
+          .groupby(['phase', 'event'], observed=True)['job_satisfaction'].mean()
+          .unstack('event'))
+
+fig, ax = plt.subplots(figsize=(7, 4))
+for name, color in zip(ev.columns, [BLUE, ORANGE, AQUA]):
+    ax.plot(range(3), ev[name].values, color=color, linewidth=2, marker='o',
+            markersize=8, label=name)
+ax.set_xticks(range(3), ['Year before', 'Event year', 'Year after'])
+ax.set_xlim(-0.3, 2.3)
+ax.grid(axis='x', visible=False)
+ax.set_ylabel('Mean job satisfaction  [axis zoomed]')
+ax.legend(frameon=False, loc='upper left', bbox_to_anchor=(1, 1))
+fig.tight_layout()
+plt.show()
+```
+
+- **Financial crisis (2008–2010):** satisfaction stays at 8.03 in 2008 and 2009, then decreases to 7.98 in 2010 (about −0.05 points).
+- **Franc shock (2014–2016):** the largest decrease, from 8.03 (2014) to 7.96 (2015) and 7.92 (2016), about −0.11 points. However, 2014 is the year the new SHP sample entered and satisfaction jumped up, so part of this decrease may be a return to the earlier level.
+- **COVID-19 (2019–2021):** satisfaction **rises** in 2020 (7.83 → 7.92), then falls back to 7.84 in 2021. This peak coincides with the entry of the new SHP sample in 2020, so it probably reflects the change in respondents rather than the pandemic (confirmed for the same persons in @sec-events).
+
+Overall, the changes around the events are **small** (at most about 0.1 points; @fig-events), of a size similar to normal year-to-year variation (about 0.04 points), and partly explained by the general downward trend.
+
+## Distribution of job satisfaction
+
+```{python}
+#| label: fig-distribution
+#| fig-cap: "Share of answers for each value of the 0–10 job satisfaction scale."
+dist = (data['job_satisfaction'].value_counts(normalize=True).sort_index()
+            .reindex(range(11), fill_value=0) * 100)
+
+fig, ax = plt.subplots(figsize=(8, 3.8))
+ax.bar(dist.index, dist.values, color=BLUE, width=0.8)
+for x, v in dist.items():
+    if v >= 10:
+        ax.text(x, v + 0.5, f'{v:.0f}%', ha='center', color=INK_2, fontsize=9)
+ax.set_xticks(range(11))
+ax.set_xlabel('Job satisfaction (0 = not at all, 10 = completely)')
+ax.set_ylabel('Share of answers (%)')
+ax.grid(axis='x', visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+The answers are concentrated at the top of the scale (@fig-distribution): **72.9%** of all answers are 7, 8 or 9, and only **2.3%** are below 5. The most common answer is by far **8** (about 37% of all answers); the mean is 7.94 and the median 8. The distribution is therefore **strongly skewed towards high satisfaction** and not normal, which matters for the choice of statistical tests (@sec-analysis).
+
+## Occupations around the economic events (first look at RQ 1.3)
+
+```{python}
+#| label: fig-occ-events
+#| fig-cap: "Change in mean job satisfaction compared with the year before each event, by occupational group (blue = higher than the year before, orange = lower)."
+ev_occ = (data.loc[~data['armed_forces']].dropna(subset=['event'])
+              .groupby(['occupation_name', 'event', 'phase'], observed=True)['job_satisfaction']
+              .mean().unstack('phase'))
+change = pd.DataFrame({
+    'Event year': ev_occ['event'] - ev_occ['before'],
+    'Year after': ev_occ['after'] - ev_occ['before'],
+}).unstack('event')
+change = change.reorder_levels([1, 0], axis=1)[['Financial crisis', 'Franc shock', 'COVID-19']]
+change = change.loc[occ.sort_values(ascending=False).index]
+
+cmap = LinearSegmentedColormap.from_list('div', [ORANGE, '#f0efec', BLUE])
+limit = change.abs().max().max()
+fig, ax = plt.subplots(figsize=(10, 5))
+im = ax.imshow(change.values, cmap=cmap, norm=TwoSlopeNorm(0, -limit, limit), aspect='auto')
+for (r, c), v in np.ndenumerate(change.values):
+    ax.text(c, r, f'{v:+.2f}', ha='center', va='center', fontsize=8.5, color=INK)
+ax.set_xticks(range(change.shape[1]), [f'{e}\n{p}' for e, p in change.columns], fontsize=8.5)
+ax.set_yticks(range(change.shape[0]), change.index)
+ax.tick_params(length=0)
+ax.grid(False)
+for spine in ax.spines.values():
+    spine.set_visible(False)
+for x in (1.5, 3.5):
+    ax.axvline(x, color='white', linewidth=4)
+cbar = fig.colorbar(im, ax=ax, fraction=0.03, pad=0.02)
+cbar.set_label('Change in mean job satisfaction (points)')
+cbar.outline.set_visible(False)
+fig.tight_layout()
+plt.show()
+```
+
+Within each event, the occupational groups mostly move **in the same direction** (@fig-occ-events): almost all groups are lower after the franc shock (largest decreases in Agriculture, −0.27 in 2015, and Clerical support, −0.21 in 2016) and almost all are higher in 2020 (most clearly Machine operators +0.22, Agriculture +0.19 and Craft & trades +0.18), while the financial crisis shows no common direction. The changes therefore look like a **general shift affecting all occupations**, which for 2014 and 2020 fits the entry of new SHP samples, rather than a clear reaction of specific occupations (tested for the same persons in @sec-events). Some groups are small in a single year (the smallest, Machine operators in 2008, has only 92 answers), so these changes are noisy.

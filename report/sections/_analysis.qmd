@@ -1,0 +1,605 @@
+# Analysis {#sec-analysis}
+
+The exploratory analysis describes differences between groups one dimension at a time. It leaves two questions open: are these differences still present when the other characteristics of the workers are taken into account, and which characteristics matter most? It also showed three features of the data that constrain the methods:
+
+1. **Repeated observations:** respondents appear in 5.7 waves on average, so person-year observations are not independent.
+2. **Unequal groups and a skewed outcome:** group sizes differ strongly, and answers are concentrated between 7 and 9 (@fig-distribution).
+3. **Variables measured in different units:** categories (occupation, region), hours, income and 0–10 scales cannot be compared through their coefficients alone.
+
+The analysis therefore proceeds in four steps (the choice of these methods, and why ANOVA and other alternatives were not used, is explained in @sec-methods):
+
+- **A linear regression with standard errors clustered by person** (@sec-regression). All variables enter the model together, so each group difference is measured with the other characteristics held constant, and clustering corrects the standard errors for the repeated answers of the same person. The model is built up in blocks to show which group of variables changes which result (RQ 1.1 and RQ 2).
+- **A dominance analysis** (@sec-weights), which splits the explained variance between the variables and answers which ones *weigh* most. The same method is applied to the facets of job satisfaction (income, working conditions, ...) (RQ 2).
+- **A k-means clustering** (@sec-clusters), which groups workers by their profile of satisfaction with the different aspects of their job, instead of comparing groups defined in advance (RQ 3).
+- **A comparison of the same persons around the economic events** (@sec-events), which removes the effect of the new samples of 2014 and 2020 (RQ 1.2 and RQ 1.3).
+
+```{python}
+#| label: analysis-setup
+#| code-summary: "Code: load the extended dataset and define the model"
+import sys
+from pathlib import Path
+
+import statsmodels.api as sm
+from scipy import stats
+from sklearn.cluster import KMeans
+from sklearn.metrics import adjusted_rand_score, silhouette_score
+from sklearn.preprocessing import StandardScaler
+from statsmodels.miscmodels.ordinal_model import OrderedModel
+from statsmodels.stats.outliers_influence import variance_inflation_factor
+
+sys.path.insert(0, str(Path("..", "src").resolve()))
+import shp_extra_variables as sx   # extraction of the additional SHP variables
+import variable_weights as vw      # dominance analysis
+
+PROCESSED = Path("../data/processed")
+RAW_DIR = Path("../data/raw/swissubase_932_12_0/Data_STATA/Data_STATA/SHP-Data-W1-W26-STATA")
+extended_path = PROCESSED / "shp_analysis_extended_2004_2024.pkl"
+if extended_path.exists():
+    extended = pd.read_pickle(extended_path)
+else:
+    extended = sx.build_extended_dataset(data, RAW_DIR)
+    extended.to_pickle(extended_path)
+one_ids = pd.read_csv(PROCESSED / "shp_one_per_person_2004_2024.csv", usecols=['person_id', 'year'])
+
+BLOCKS = {
+    'Demographics': ['age_group', 'sex_name', 'region_name'],
+    'Occupation': ['occupation_name'],
+    'Objective job characteristics': ['contract', 'supervises', 'hours_week', 'hours_irregular',
+                                      'commute_min', 'log_income', 'education_years'],
+    'Subjective conditions and health': ['work_stress', 'exhausted', 'unemployment_risk', 'health'],
+    'Survey year': ['year_cat'],
+}
+VARIABLES = [v for block in BLOCKS.values() for v in block]
+BLOCK_OF = {v: block for block, block_vars in BLOCKS.items() for v in block_vars}
+REFERENCES = {'age_group': '35-44', 'sex_name': 'Man', 'region_name': 'Zurich',
+              'occupation_name': 'Professionals', 'contract': 'Permanent', 'year_cat': '2004'}
+LABEL = {
+    'age_group': 'Age group', 'sex_name': 'Sex', 'region_name': 'Region', 'occupation_name': 'Occupation',
+    'contract': 'Contract type', 'supervises': 'Supervisory tasks', 'hours_week': 'Hours per week',
+    'hours_irregular': 'Irregular hours', 'commute_min': 'Commuting time', 'log_income': 'Income (log)',
+    'education_years': 'Years of education', 'work_stress': 'Work stress', 'exhausted': 'Exhaustion after work',
+    'unemployment_risk': 'Perceived unemployment risk', 'health': 'Self-rated health', 'year_cat': 'Survey year',
+}
+
+model_data = extended.loc[extended['sex_name'] != 'Other'].copy()
+model_data['sex_name'] = model_data['sex_name'].cat.remove_unused_categories()
+model_data['year_cat'] = model_data['year'].astype(str)
+complete = model_data[VARIABLES + ['job_satisfaction']].notna().all(axis=1)
+panel = model_data.loc[complete].copy()                                   # all person-years
+one = panel.merge(one_ids, on=['person_id', 'year'], validate='1:1')      # one observation per person
+
+
+def fit_clustered(df, variables):
+    """OLS of job satisfaction with standard errors clustered by person."""
+    X, _ = vw.design_matrix(df, variables, REFERENCES)
+    return sm.OLS(df['job_satisfaction'], sm.add_constant(X)).fit(
+        cov_type='cluster', cov_kwds={'groups': df['person_id']})
+```
+
+## Choice of methods {#sec-methods}
+
+The three features of the data listed above rule out the standard tools for comparing groups. @tbl-methods summarises the methods we considered; the paragraphs below explain each decision.
+
+| Method | Considered for | Decision | Main reason |
+|:---|:---|:---|:---|
+| One-way ANOVA, *t*-tests | Group differences (RQ 1.1) | Not used | Assumes independent observations, equal variances and normal groups; none holds here |
+| Welch's ANOVA with Games-Howell tests (planned in the project update) | Group differences (RQ 1.1) | Replaced | Robust to unequal variances, but compares one variable at a time |
+| Two-way ANOVA | Occupation × period (RQ 1.3) | Not used | Same independence problem, very unbalanced cells |
+| **Comparison of the same persons** (paired *t*-tests; regression of the individual change on occupation, robust HC3 standard errors) | Economic events (RQ 1.2, RQ 1.3) | **Used** | Each person is compared with themselves, so the entry of new samples in 2014 and 2020 cannot drive the results; one change per person keeps the observations independent |
+| **Linear regression, standard errors clustered by person** | Group differences, job characteristics (RQ 1.1, RQ 2) | **Used** | Differences with the other variables held constant; corrects for repeated answers |
+| Random-effects (multilevel) model | Repeated answers | Not used | Extra assumption that person effects are unrelated to the variables |
+| Fixed-effects model | Repeated answers | Not used as main model | Cannot estimate variables that do not change within a person (sex) and little for those that rarely change (occupation, region) |
+| Ordered logit | 0–10 ordinal outcome | **Robustness check** | Same conclusions; coefficients harder to interpret |
+| Standardised coefficients, order of entry (ΔR²), machine-learning importance | Which variable matters most (RQ 2) | Not used | Not defined for categorical variables, depend on the order of entry, or have no link to explained variance |
+| **Dominance analysis** | Which variable matters most (RQ 2) | **Used** | Splits R² between variables independently of their order and units |
+| Hierarchical clustering, Gaussian mixtures, latent class analysis, DBSCAN | Satisfaction profiles (RQ 3) | Not used | Too slow for 17,396 persons, or assumptions that bounded 0–10 answers do not meet |
+| **k-means** | Satisfaction profiles (RQ 3) | **Used** | Fast, simple and easy to interpret; weaknesses checked explicitly |
+
+: Methods considered and why they were used or not. {#tbl-methods}
+
+**Why not ANOVA.** ANOVA and *t*-tests are the standard tools to compare group means, and they were part of our original plan. They rest on three assumptions, and our data violate each of them:
+
+- **Independent observations.** ANOVA treats every row as a different, independent observation. In the SHP, the same person answers on average 5.7 times (up to 21 times), and the answers of the same person are likely to be related from one year to the next. Treating 104,686 person-years as independent would count each person several times, make the standard errors far too small and declare almost any difference "significant".
+- **Equal variances.** Group sizes differ strongly (2,434 observations for Machine operators against 34,164 for Professionals), and classical ANOVA is most sensitive to unequal variances precisely when group sizes are unequal.
+- **Normal distributions.** Job satisfaction is a bounded 0–10 scale: 73% of the answers are 7, 8 or 9, and the distribution is strongly skewed (@fig-distribution).
+
+Welch's ANOVA with Games-Howell pairwise tests, proposed in our project update, solves the second problem, and the first if it is applied to one observation per person. It cannot solve a more fundamental limitation: it compares groups **one variable at a time**, while our groups overlap. 73% of agricultural workers are self-employed, and workers living in the Lake Geneva region report much more work stress. A one-way comparison cannot tell whether Agriculture is more satisfied because of the occupation or because of self-employment; the regression shows that it is the latter (@sec-regression). A two-way ANOVA for occupation × period (RQ 1.3) would face the same independence problem, with very unbalanced cells (some occupation-year groups have fewer than 100 answers). Finally, with tens of thousands of observations even differences of a few hundredths of a point become "significant", so the size of a difference matters more than its *p*-value: this is why we report R² and variable weights rather than test results alone.
+
+**Why a linear regression with standard errors clustered by person.** A regression answers the question ANOVA cannot: how large is the difference between two groups *when the other characteristics are the same*. With dummy variables it contains ANOVA as a special case (a regression on occupation alone reproduces the occupational means), but it also accepts several categorical and numeric variables together. The **clustered standard errors** treat each person, not each answer, as the independent unit: they allow the answers of the same person to be correlated in any way and only assume that different persons are independent. This works well with many clusters, and we have 16,163. Thanks to the large sample, the coefficients and their confidence intervals do not require normal residuals (central limit theorem); the model checks show the deviations expected for a bounded, integer outcome but no problem for the estimates.
+
+**Why not a random-effects or fixed-effects model as the main model.** A random-effects (multilevel) model also accounts for repeated answers, but it assumes that each person's stable level of satisfaction is unrelated to the explanatory variables, which is doubtful: optimistic people, for example, may also perceive less job insecurity. A fixed-effects model avoids this by comparing each person only with themselves, but it cannot estimate the effect of characteristics that do not change over time (sex) and very little for those that rarely change (occupation, region), which are central to RQ 1.1. Clustered standard errors keep all the variables of interest with the fewest additional assumptions.
+
+**Why a linear model for a 0–10 answer.** Treating the eleven answer categories as numbers assumes equal distances between them (going from 4 to 5 counts as much as going from 9 to 10). An **ordered logit** does not need this assumption, but its coefficients are in log-odds and it assumes that each variable shifts all the thresholds of the scale in the same way (proportional odds). We keep the linear model, whose coefficients are directly in points of satisfaction, and use the ordered logit as a robustness check (@sec-weights, model checks).
+
+**Why dominance analysis to rank the variables.** Coefficients depend on the units of the variables (hours, years, CHF, 0–10 scales, categories), so they cannot be compared to say which variable matters most. The usual alternatives each fail here:
+
+- **Standardised coefficients** are not defined for categorical variables with several categories (occupation has nine dummies, region six) and are unreliable when variables are correlated, as income, hours and education are.
+- **The increase in R² when a variable is added** depends on the order in which the variables enter the model: a variable added last only gets what the others have not already explained.
+- **Variable importance from machine-learning models** (e.g. random forests) favours numeric variables and variables with many categories, has no direct link to the explained variance and comes without confidence intervals; the project is also explanatory rather than predictive.
+
+Dominance analysis removes the order problem by averaging the increase in R² over **every possible combination** of the other variables (the same idea as the Shapley value in game theory). Each categorical variable enters as one block, and the weights add up exactly to the R² of the full model. It is applied to **one observation per person**, so that every worker counts once; the results are almost identical on the full panel (@tbl-robust).
+
+**Why k-means for the satisfaction profiles.** We compared the main clustering methods:
+
+- **Hierarchical clustering** compares every pair of persons: for 17,396 persons that is about 150 million distances, which is slow and memory-intensive.
+- **Gaussian mixture models** assume that each group follows a normal distribution, which bounded 0–10 answers concentrated at the top of the scale do not.
+- **Latent class analysis** treats the answers as categories: with four facets of eleven categories each, it needs many parameters and gives profiles that are hard to read.
+- **Density-based methods** (e.g. DBSCAN) look for dense regions separated by empty space; with integer answers many persons have exactly the same profile, and the data form one continuous cloud rather than separate dense regions.
+
+k-means is simple, fast and describes each profile by its average answers, which are easy to interpret. Its known weaknesses are addressed explicitly in @sec-clusters: the facets are standardised so that each counts equally, 20 random starts and ten additional seeds check that the result does not depend on the starting points, and the choice of k is discussed with two criteria (@fig-choice-k).
+
+## What is associated with job satisfaction? {#sec-regression}
+
+**Model.** Job satisfaction (0–10) is regressed on 16 variables in five blocks: demographics (age group, sex, region), occupation, objective job characteristics, subjective working conditions and health, and survey year (one dummy per year, which absorbs the general trend and the entry of new samples in 2014 and 2020). The additional variables are described in @sec-extra-vars. Categorical variables are compared with a reference category: 35–44, men, Zurich, Professionals (the largest occupation), permanent contract and 2004.
+
+The subjective variables are kept in a separate block. They are themselves answers about how the job is experienced, so their link with satisfaction is partly mechanical, and the direction can go both ways: a dissatisfied worker may also report more stress. All results are **associations, not causes**.
+
+**Samples.** All models use the same **complete cases** (all 16 variables observed): 87,231 person-years from 16,163 persons, 83% of the analysis sample. Most of the loss comes from income, which is missing more often for the self-employed. The dropped observations are slightly more satisfied (8.08 against 7.91), mainly because they include more self-employed workers (28% against 8%). Within employees and within the self-employed, kept and dropped observations differ by less than 0.15 points.
+
+```{python}
+#| label: tbl-nested
+#| tbl-cap: "Nested regression models on the same sample (87,231 person-years, 16,163 persons). Coefficients are differences in job satisfaction (points) with the reference category; * = p < 0.05 with standard errors clustered by person."
+base_vars = BLOCKS['Demographics'] + BLOCKS['Occupation'] + BLOCKS['Survey year']
+NESTED = {
+    '(1) Demographics + occupation + year': base_vars,
+    '(2) + objective job characteristics': base_vars + BLOCKS['Objective job characteristics'],
+    '(3) + subjective conditions and health': VARIABLES,
+}
+TERMS = {'sex_name: Woman': 'Woman', 'age_group: 65+': 'Age 65+', 'region_name: Lake Geneva': 'Lake Geneva',
+         'occupation_name: Agriculture': 'Agriculture', 'occupation_name: Clerical support': 'Clerical support',
+         'contract: Fixed-term': 'Fixed-term contract', 'contract: Self-employed': 'Self-employed'}
+models, rows = {}, {}
+for name, variables in NESTED.items():
+    models[name] = fit_clustered(panel, variables)
+    m = models[name]
+    rows[name] = {'R²': f"{m.rsquared:.3f}"} | {
+        label: (f"{m.params[t]:+.2f}{'*' if m.pvalues[t] < 0.05 else ''}" if t in m.params else '–')
+        for t, label in TERMS.items()}
+full_model = models['(3) + subjective conditions and health']
+pd.DataFrame(rows).T
+```
+
+**Model fit.** Demographics, occupation and survey year explain only **3.3%** of the variation in job satisfaction (@tbl-nested, model 1). Adding the objective job characteristics raises this only to 4.3%. The subjective working conditions and health raise it to **15.3%**. An R² of this size is common for individual survey data: personality, the content of the job and the relationship with colleagues are not measured.
+
+**What the blocks change.** Comparing the models shows which variables explain the descriptive differences of @sec-eda:
+
+- **Agriculture**, the most satisfied group in the EDA, is 0.24 points above Professionals in model 1. The difference disappears once the objective characteristics are added (model 2); adding contract type alone to model 1 is already enough (+0.01, not significant). The self-employed are 0.42 points more satisfied than employees with a permanent contract, and 73% of agricultural workers are self-employed. This supports the autonomy explanation suggested in the EDA.
+- **Lake Geneva's** lower satisfaction (−0.12) disappears only in model 3, and adding work stress alone to model 2 is already enough (−0.03, not significant): workers living there report much more work stress (52% against 32% in Zurich). This stress gap should be read with some caution: in this French-speaking region the questionnaire is mostly answered in French, and the same question may be understood or answered somewhat differently across languages, so part of the gap may reflect how stress is reported rather than how much stress there is.
+- **The gap between women and men widens** from +0.13 to +0.22 points in model 3. Women report slightly more exhaustion and slightly worse health; at equal levels of these, their satisfaction is clearly higher than men's, in line with @clark1997.
+- **Fixed-term contracts** are not associated with lower satisfaction. Their coefficient becomes positive in model 3 (+0.22), and adding perceived unemployment risk alone to model 2 gives almost the same result (+0.21): at an equal perceived risk of losing the job, fixed-term workers are not less satisfied. Job insecurity seems to matter through how it is *perceived*, not through the type of contract.
+- **Clerical support** stays about 0.25–0.28 points below Professionals in all models.
+
+**Other effects in the full model** (@fig-coefficients in the appendix):
+
+- **Age:** satisfaction rises with age, from −0.24 under 25 to +0.57 at 65+ compared with 35–44.
+- **Region:** once all other variables are held constant, three regions are significantly more satisfied than Zurich: **Ticino** (+0.16), Central Switzerland (+0.13) and Eastern Switzerland (+0.10). Ticino was slightly below average in the EDA (@fig-region), so its workers are more satisfied than their job characteristics and working conditions would suggest.
+- **Subjective conditions:** work stress goes with −0.32 points, each point of perceived unemployment risk with −0.12, each point of exhaustion with −0.09, and each step of self-rated health with +0.25.
+- **Income:** its association is very small: roughly doubling the income goes with +0.02 points. This is in line with the finding of @clark1996comparison that absolute income is only weakly related to job satisfaction.
+
+## Which variables weigh most? {#sec-weights}
+
+Regression coefficients show how much satisfaction differs between groups. They cannot say which variable matters most when the variables have different units. **Dominance analysis** answers this question [@budescu1993; @azen2003]. The weight of a variable is the average increase in R² when it is added to the model, averaged over all possible combinations of the other variables. The weights add up exactly to the R² of the full model, so they can be read as **shares of the explained variance**. A categorical variable (e.g. occupation with its nine dummies) enters and leaves the model as a whole. With 16 variables this requires 65,535 regressions, computed from the cross-product matrix of the data (`src/variable_weights.py`). The main estimate uses **one observation per person** (14,405 persons), so that repeated answers do not count several times.
+
+```{python}
+#| label: fig-weights
+#| fig-cap: "Weights of the variables: share of the explained variance of job satisfaction (dominance analysis, one observation per person, 14,405 persons; total R² = 0.152)."
+weights_one, r2_one = vw.dominance_weights(one, 'job_satisfaction', VARIABLES, REFERENCES)
+vw.check_sum(weights_one, r2_one)
+shares = (weights_one / r2_one * 100).rename(index=LABEL)
+block_of_label = {LABEL[v]: BLOCK_OF[v] for v in VARIABLES}
+
+fig, ax = plt.subplots(figsize=(8.5, 6.2))
+y, ticks, labels = 0, [], []
+for block in ['Subjective conditions and health', 'Demographics', 'Objective job characteristics',
+              'Occupation', 'Survey year']:
+    part = shares[[block_of_label[v] == block for v in shares.index]].sort_values(ascending=False)
+    ax.text(0, y - 0.75, f"{block}  ({part.sum():.0f}%)", fontsize=9.5, fontweight='bold', color=INK, va='bottom')
+    for name, value in part.items():
+        ax.barh(y, value, color=BLUE, height=0.7)
+        ax.text(value + 0.4, y, f"{value:.1f}%", va='center', fontsize=8.5, color=INK_2)
+        ticks.append(y); labels.append(name); y += 1
+    y += 1.2
+ax.set_yticks(ticks, labels, fontsize=9)
+ax.invert_yaxis()
+ax.set_xlim(0, shares.max() + 4)
+ax.grid(axis='y', visible=False)
+ax.set_xlabel(f'Share of the explained variance (%); total R² = {r2_one:.3f}')
+fig.tight_layout()
+plt.show()
+```
+
+The results (@fig-weights):
+
+- **Subjective conditions and health account for about two thirds of the explained variance.** Perceived unemployment risk alone accounts for 27%, exhaustion after work for 19%, and work stress and self-rated health for 11% each.
+- **Age is the only demographic variable with a substantial weight (13%).** Region and sex weigh 1–2% each.
+- **Occupation weighs only 3%:** the occupational differences of the EDA are real but small compared with differences in how the job is experienced.
+- **Among the objective characteristics, only contract type (self-employment) has some weight (4%).** Income, weekly hours and education each weigh 0.4% or less.
+
+For employers, these results suggest that perceived job security and workload (exhaustion, stress) are where satisfaction differs most, rather than pay level or the type of occupation.
+
+```{python}
+#| label: tbl-robust
+#| tbl-cap: "Robustness of the weights (share of the explained variance, %): main estimate, full panel (all person-years), and model without income on a larger sample."
+weights_panel, r2_panel = vw.dominance_weights(panel, 'job_satisfaction', VARIABLES, REFERENCES)
+no_income = [v for v in VARIABLES if v != 'log_income']
+larger = model_data.loc[model_data[no_income + ['job_satisfaction']].notna().all(axis=1)]
+larger_one = larger.merge(one_ids, on=['person_id', 'year'], validate='1:1')
+weights_ni, r2_ni = vw.dominance_weights(larger_one, 'job_satisfaction', no_income, REFERENCES)
+columns = {
+    f'One per person (n = {len(one):,}, R² = {r2_one:.3f})': weights_one / r2_one * 100,
+    f'Full panel (n = {len(panel):,}, R² = {r2_panel:.3f})': weights_panel / r2_panel * 100,
+    f'Without income (n = {len(larger_one):,}, R² = {r2_ni:.3f})': weights_ni / r2_ni * 100,
+}
+robust = pd.DataFrame(columns).rename(index=LABEL)
+robust = robust.sort_values(robust.columns[0], ascending=False)
+rank_corr = stats.spearmanr(weights_one, weights_panel).statistic
+print(f"Rank correlation of the weights, one per person vs full panel: {rank_corr:.2f}")
+robust.map(lambda v: '–' if pd.isna(v) else f'{v:.1f}')
+```
+
+**Robustness.** The weights hardly change on the full panel or without the income variable, which has the most missing values (@tbl-robust). The rank correlation between the one-per-person and the full-panel weights is 0.97.
+
+### Weights of the satisfaction facets
+
+The SHP also asks how satisfied respondents are with specific aspects of their job. The same dominance analysis shows which aspect weighs most in **overall** job satisfaction. This model is kept separate from the main model: the facets are themselves parts of job satisfaction, so the R² is much higher by construction (0.58) and cannot be compared with the main model.
+
+```{python}
+#| label: fig-facets
+#| fig-cap: "Weights of the satisfaction facets in overall job satisfaction (dominance analysis, one observation per person). Left: four facets asked in all years (n = 17,396, R² = 0.58). Right: six facets asked from 2014 (n = 8,917, R² = 0.63)."
+FACETS_4 = ['sat_income', 'sat_conditions', 'sat_atmosphere', 'sat_interest']
+FACETS_6 = FACETS_4 + ['sat_superiors', 'sat_promotion']
+FACET_LABEL = {'sat_income': 'Income', 'sat_conditions': 'Working conditions', 'sat_atmosphere': 'Work atmosphere',
+               'sat_interest': 'Interest in tasks', 'sat_superiors': 'Relationship with superiors',
+               'sat_promotion': 'Promotion opportunities'}
+one_all = model_data.merge(one_ids, on=['person_id', 'year'], validate='1:1')
+
+fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharex=True)
+for ax, (title, facets, sample) in zip(axes, [('4 facets, 2004–2024', FACETS_4, one_all),
+                                              ('6 facets, 2014–2024', FACETS_6, one_all[one_all['year'] >= 2014])]):
+    d = sample.dropna(subset=facets + ['job_satisfaction'])
+    w, r2 = vw.dominance_weights(d, 'job_satisfaction', facets)
+    res = (w / r2 * 100).rename(index=FACET_LABEL).sort_values()
+    ax.barh(res.index, res.values, color=BLUE, height=0.65)
+    for yy, v in enumerate(res.values):
+        ax.text(v + 0.8, yy, f'{v:.0f}%', va='center', fontsize=8.5, color=INK_2)
+    ax.set_title(f"{title} (R² = {r2:.2f})", fontsize=10, color=INK, loc='left')
+    ax.grid(axis='y', visible=False)
+    ax.set_xlabel('Share of the explained variance (%)')
+ax.set_xlim(0, 60)
+fig.tight_layout()
+plt.show()
+```
+
+**Interest in tasks** is by far the most important facet: it accounts for 49% of the explained variance, and still 37% when the relationship with superiors and promotion opportunities are added (@fig-facets). Working conditions come second. **Income has the smallest weight** (10%, and 7% from 2014). From 2014, the relationship with superiors (14%) weighs more than the work atmosphere and promotion opportunities.
+
+This ranking matches the distinction made by @herzberg1959 between factors such as pay, which mainly prevent dissatisfaction, and factors such as interesting work, which actively drive satisfaction. It is also consistent with the very small weight of income in the main model.
+
+### Model checks
+
+```{python}
+#| label: model-checks
+#| code-summary: "Code: residuals, multicollinearity and ordered logit"
+resid = full_model.resid
+X_vif, _ = vw.design_matrix(panel, [v for v in VARIABLES if v != 'year_cat'], REFERENCES)
+X_vif = sm.add_constant(X_vif)
+vif = pd.Series([variance_inflation_factor(X_vif.values, i) for i in range(1, X_vif.shape[1])],
+                index=X_vif.columns[1:])
+
+X_one, _ = vw.design_matrix(one, VARIABLES, REFERENCES)
+ologit = OrderedModel(one['job_satisfaction'].astype(int), X_one, distr='logit').fit(
+    method='bfgs', maxiter=2000, disp=False)
+ols_one = sm.OLS(one['job_satisfaction'], sm.add_constant(X_one)).fit()
+both = pd.DataFrame({'OLS': ols_one.params[X_one.columns], 'Ordered logit': ologit.params[X_one.columns]})
+both = both.loc[~both.index.str.startswith('year_cat')]
+print(f"Residuals: skewness {stats.skew(resid):.2f}, excess kurtosis {stats.kurtosis(resid):.2f}")
+print(f"Largest VIF: {vif.max():.2f} ({vif.idxmax()})")
+print(f"Ordered logit converged: {ologit.mle_retvals['converged']}; same sign as OLS for "
+      f"{(np.sign(both['OLS']) == np.sign(both['Ordered logit'])).sum()} of {len(both)} coefficients; "
+      f"correlation {both.corr().iloc[0, 1]:.3f}")
+```
+
+The checks cover the residuals, multicollinearity and the linearity assumption:
+
+- **Residuals.** Satisfaction is a bounded 0–10 scale, so the residuals of a linear model cannot be exactly normal. They are left-skewed (skewness −0.87, @fig-residuals in the appendix): the model over-predicts satisfaction for a minority of very dissatisfied respondents. Non-normal residuals do not bias the coefficients, and with 87,000 observations the clustered standard errors remain valid.
+- **Multicollinearity is low:** all variance inflation factors are below 2.5.
+- **Ordered logit.** The outcome is an ordered scale, so the model is re-estimated as an **ordered logit**, which does not assume equal distances between the answers. 31 of the 33 coefficients have the same sign as in the linear model. The two exceptions (Service & sales and income) are close to zero and not significant in either model (p > 0.5). The two sets of coefficients are almost perfectly correlated (0.99). The conclusions therefore do not depend on treating the scale as continuous.
+
+## Satisfaction profiles {#sec-clusters}
+
+The previous sections compare groups defined in advance. **Clustering** works the other way round: it groups workers by *how* they are satisfied with the different aspects of their job, and then looks at who belongs to each group. The question is whether job satisfaction has distinct profiles, for example workers satisfied with their tasks but not with their pay, rather than one scale from dissatisfied to satisfied.
+
+**Method.** k-means is applied to the four facets asked in all years (income, working conditions, work atmosphere, interest in tasks), standardised so that each facet has the same influence, using one observation per person (17,396 persons, 20 random starts, fixed seed). Overall job satisfaction is **not** used to build the clusters; it only serves to describe them afterwards.
+
+**Choice of k = 4** (@fig-choice-k in the appendix). The two criteria point in different directions:
+
+- **Silhouette score:** it is highest for k = 2, but two clusters only split workers into "more" and "less" satisfied.
+- **Flat from k = 3:** the silhouette is almost the same for k = 3 (0.239) and k = 4 (0.237), and the inertia curve has no clear elbow.
+- **Interpretation:** four clusters is the first solution with a profile of a different *shape*, not just a different level.
+
+The partition is stable: repeating it with ten other random seeds gives an adjusted Rand index of at least 0.94. With silhouette scores around 0.24, however, the clusters are not sharply separated. They describe typical profiles within a continuum, not natural types of workers.
+
+```{python}
+#| label: clustering
+#| code-summary: "Code: k-means on the four satisfaction facets"
+people = model_data.merge(one_ids, on=['person_id', 'year'], validate='1:1').dropna(subset=FACETS_4)
+people = people.reset_index(drop=True)
+Z = StandardScaler().fit_transform(people[FACETS_4])
+
+k_scores = []
+for k in range(2, 9):
+    km = KMeans(n_clusters=k, n_init=20, random_state=42).fit(Z)
+    k_scores.append({'k': k, 'Inertia': km.inertia_,
+                     'Silhouette': silhouette_score(Z, km.labels_, sample_size=6000, random_state=42)})
+k_scores = pd.DataFrame(k_scores).set_index('k')
+
+K = 4
+kmeans = KMeans(n_clusters=K, n_init=20, random_state=42).fit(Z)
+people['cluster_id'] = kmeans.labels_
+profile = people.groupby('cluster_id')[FACETS_4 + ['job_satisfaction']].mean()
+order = profile['job_satisfaction'].sort_values(ascending=False).index.tolist()
+gap = profile.loc[order[1:3], 'sat_interest'] - profile.loc[order[1:3], 'sat_income']
+names = {order[0]: 'Satisfied on all aspects', gap.idxmax(): 'Engaged but underpaid',
+         gap.idxmin(): 'Moderately satisfied', order[3]: 'Dissatisfied on most aspects'}
+CLUSTERS = ['Satisfied on all aspects', 'Moderately satisfied', 'Engaged but underpaid',
+            'Dissatisfied on most aspects']
+people['cluster'] = pd.Categorical(people['cluster_id'].map(names), categories=CLUSTERS)
+ari = [adjusted_rand_score(kmeans.labels_, KMeans(n_clusters=K, n_init=20, random_state=s).fit(Z).labels_)
+       for s in range(1, 11)]
+print(f"{len(people):,} persons | silhouette k=4: {k_scores.loc[4, 'Silhouette']:.3f} | "
+      f"adjusted Rand index over 10 seeds: min {min(ari):.3f}")
+```
+
+```{python}
+#| label: fig-profiles
+#| fig-cap: "The four satisfaction profiles: mean satisfaction with each facet (bars) compared with the mean of all workers (black lines). Overall job satisfaction was not used to build the clusters."
+fig, axes = plt.subplots(1, K, figsize=(12, 3.8), sharey=True)
+overall_mean = people[FACETS_4].mean()
+for ax, name in zip(axes, CLUSTERS):
+    part = people.loc[people['cluster'] == name]
+    means = part[FACETS_4].mean()
+    ax.bar(range(4), means.values, color=BLUE, width=0.65)
+    ax.plot(range(4), overall_mean.values, '_', color=INK, markersize=26, markeredgewidth=2)
+    for x, v in enumerate(means.values):
+        ax.text(x, v + 0.15, f'{v:.1f}', ha='center', fontsize=8.5, color=INK_2)
+    ax.set_xticks(range(4), [FACET_LABEL[f].replace(' ', '\n', 1) for f in FACETS_4], fontsize=8)
+    ax.set_title(f"{name}\n{len(part) / len(people):.0%} of workers · overall {part['job_satisfaction'].mean():.1f}",
+                 fontsize=9.5, loc='left')
+    ax.set_ylim(0, 10.5)
+    ax.grid(axis='x', visible=False)
+axes[0].set_ylabel('Mean satisfaction (0–10)')
+fig.tight_layout()
+plt.show()
+```
+
+The four profiles (@fig-profiles):
+
+- **Satisfied on all aspects (37%):** above the average on every facet, overall satisfaction 9.0.
+- **Moderately satisfied (36%):** close to the average on every facet, overall 7.6.
+- **Engaged but underpaid (17%):** very low satisfaction with income (4.4, against 7.1 on average) but above-average satisfaction with the work atmosphere and the tasks. Their overall satisfaction (7.7) is slightly **higher** than in the moderately satisfied group, although their income satisfaction is 3.2 points lower. The clustering thus shows directly what the facet weights measured: workers who find their tasks interesting can be satisfied overall despite being unhappy with their pay.
+- **Dissatisfied on most aspects (10%):** 2–3 points below the average on every facet, overall 5.7.
+
+```{python}
+#| label: tbl-clusters
+#| tbl-cap: "Description of the satisfaction profiles with variables not used to build them (one observation per person)."
+who = people.assign(woman=people['sex_name'].eq('Woman'), self_employed=people['contract'].eq('Self-employed'),
+                    under_35=people['age_group'].isin(['Under 25', '25-34']))
+describe = {'Overall job satisfaction': ('job_satisfaction', 'mean'), 'Age (mean)': ('age', 'mean'),
+            'Under 35 (%)': ('under_35', 'mean'), 'Women (%)': ('woman', 'mean'),
+            'Self-employed (%)': ('self_employed', 'mean'), 'Work stress (%)': ('work_stress', 'mean'),
+            'Exhaustion after work (0–10)': ('exhausted', 'mean'),
+            'Perceived unemployment risk (0–10)': ('unemployment_risk', 'mean'),
+            'Gross work income (median CHF)': ('work_income', 'median'), 'Hours per week': ('hours_week', 'mean')}
+table = who.groupby('cluster', observed=True).agg(**describe)
+table.loc['All workers'] = [who[col].agg(fn) for col, fn in describe.values()]
+for col in ['Under 35 (%)', 'Women (%)', 'Self-employed (%)', 'Work stress (%)']:
+    table[col] *= 100
+table['Gross work income (median CHF)'] = table['Gross work income (median CHF)'].round(-2)
+table.T.round(1)
+```
+
+```{python}
+#| label: fig-cluster-occupations
+#| fig-cap: "Representation of each occupation in each profile: share of the occupation in the profile divided by its share among all workers (1 = as expected, above 1 = over-represented). Armed Forces not shown (too few observations)."
+occ_people = people.loc[people['occupation_name'] != 'Armed forces'].copy()
+occ_people['occupation_name'] = occ_people['occupation_name'].cat.remove_unused_categories()
+ratio = (pd.crosstab(occ_people['occupation_name'], occ_people['cluster'], normalize='columns')
+           .div(occ_people['occupation_name'].value_counts(normalize=True), axis=0)[CLUSTERS])
+ratio = ratio.loc[ratio['Satisfied on all aspects'].sort_values(ascending=False).index]
+
+cmap = LinearSegmentedColormap.from_list('div', [ORANGE, '#f0efec', BLUE])
+fig, ax = plt.subplots(figsize=(8.5, 4.8))
+im = ax.imshow(ratio.values, cmap=cmap, norm=TwoSlopeNorm(1, 0.3, 1.7), aspect='auto')
+for (r, c), v in np.ndenumerate(ratio.values):
+    ax.text(c, r, f'{v:.2f}', ha='center', va='center', fontsize=8.5, color=INK)
+ax.set_xticks(range(K), [n.replace(' on ', '\non ').replace(' but ', '\nbut ') for n in CLUSTERS], fontsize=8.5)
+ax.set_yticks(range(len(ratio)), ratio.index)
+ax.tick_params(length=0)
+ax.grid(False)
+for spine in ax.spines.values():
+    spine.set_visible(False)
+cbar = fig.colorbar(im, ax=ax, fraction=0.03, pad=0.02)
+cbar.set_label('Representation (1 = same share as among all workers)')
+cbar.outline.set_visible(False)
+fig.tight_layout()
+plt.show()
+```
+
+**Who is in each profile** (@tbl-clusters, @fig-cluster-occupations):
+
+- **Satisfied on all aspects:** the oldest workers, with the least stress, exhaustion and perceived job insecurity. Managers and Professionals are over-represented.
+- **Engaged but underpaid:** younger (38% under 35) and more often women.
+  - **Lower actual pay:** their median gross income is about 20,000 CHF lower than in the two more satisfied profiles, for the same weekly hours, so their low income satisfaction matches lower pay.
+  - **Occupations:** Agriculture is strongly over-represented (1.8 times its overall share), followed by Service & sales. This is consistent with the regression result: the satisfaction of agricultural workers is linked to self-employment and the nature of their work rather than to their pay.
+- **Dissatisfied on most aspects:** combines the highest work stress (55%), exhaustion and perceived unemployment risk, the variables with the largest weights in @sec-weights. Machine operators (1.9 times) and Elementary occupations (1.7 times) are strongly over-represented, and Managers strongly under-represented. The low mean satisfaction of these routine occupations in the EDA thus comes from a larger share of workers dissatisfied with every aspect of their job.
+
+Weekly hours are almost identical in all profiles (37.5–37.8), which confirms that working time does not distinguish satisfied from dissatisfied workers. For employers, the two lower profiles call for different responses: pay for the *engaged but underpaid*, working conditions and job security for the *dissatisfied on most aspects*.
+
+## Economic events {#sec-events}
+
+The descriptive comparison in @sec-eda compared the yearly means of **all respondents**, who are partly different people every year: new SHP samples entered in 2014 and 2020, inside two of the three event windows. Here every comparison is made **within the same persons** (@sec-methods), so that changes in who answers cannot drive the results. The full analysis is in `Analysis_Events.ipynb`.
+
+```{python}
+#| label: events-compute
+#| code-summary: "Code: changes of the same persons around the economic events"
+EVENTS = {'Financial crisis': 2009, 'Franc shock': 2015, 'COVID-19': 2020}
+EVENT_YEARS = [y for t in EVENTS.values() for y in (t, t + 1)]
+ev_sat = data[['person_id', 'year', 'job_satisfaction', 'occupation_name']]
+
+# 1. Year-to-year change of the persons who answered in two consecutive years
+ev_prev = ev_sat[['person_id', 'year', 'job_satisfaction']].assign(year=lambda d: d['year'] + 1)
+ev_pairs = ev_sat.merge(ev_prev, on=['person_id', 'year'], suffixes=('', '_prev'))
+ev_pairs['change'] = ev_pairs['job_satisfaction'] - ev_pairs['job_satisfaction_prev']
+ev_yearly = ev_pairs.groupby('year')['change'].agg(['mean', 'std', 'count'])
+ev_yearly['ci'] = stats.t.ppf(0.975, ev_yearly['count'] - 1) * ev_yearly['std'] / np.sqrt(ev_yearly['count'])
+ev_all_means = ev_sat.groupby('year')['job_satisfaction'].mean()
+ev_yearly['all respondents'] = ev_all_means.diff()
+ev_calm_mean = ev_yearly.drop(index=EVENT_YEARS)['mean'].mean()
+
+# 2. Persons observed in all three years of a window: paired t-tests
+# 3. Same persons: does the change differ between occupations? (Wald F-test, HC3)
+ev_window_rows, ev_occ_rows = [], []
+for name, t in EVENTS.items():
+    wide = (ev_sat[ev_sat['year'].isin([t - 1, t, t + 1])]
+                .pivot(index='person_id', columns='year', values='job_satisfaction').dropna())
+    occ_before = ev_sat.loc[ev_sat['year'] == t - 1].set_index('person_id')['occupation_name']
+    occ_df = wide.join(occ_before.rename('occupation'), how='inner')
+    occ_df = occ_df[occ_df['occupation'] != 'Armed forces'].copy()
+    occ_df['occupation'] = occ_df['occupation'].cat.remove_unused_categories()
+    X_occ = pd.get_dummies(occ_df['occupation'], dtype=float).drop(columns='Professionals')
+    for label, year in [('Event year', t), ('Year after', t + 1)]:
+        d = wide[year] - wide[t - 1]
+        test = stats.ttest_1samp(d, 0)
+        ci = test.confidence_interval()
+        ev_window_rows.append({'Event': name, 'Compared with year before': label, 'Persons': len(d),
+                               'Same persons': d.mean(), '95% CI': f"[{ci.low:+.3f}, {ci.high:+.3f}]",
+                               'p-value': test.pvalue, "Cohen's d": d.mean() / d.std(),
+                               'All respondents': ev_all_means[year] - ev_all_means[t - 1]})
+        occ_change = occ_df[year] - occ_df[t - 1]
+        m = sm.OLS(occ_change, sm.add_constant(X_occ)).fit(cov_type='HC3')
+        wald = m.wald_test(np.eye(len(m.params))[1:], use_f=True, scalar=True)
+        ev_occ_rows.append({'Event': name, 'Compared with year before': label, 'Persons': len(occ_change),
+                            'F': float(wald.statistic), 'p-value': float(wald.pvalue),
+                            'η² (%)': m.rsquared * 100})
+ev_window_table = pd.DataFrame(ev_window_rows).set_index(['Event', 'Compared with year before'])
+ev_occ_table = pd.DataFrame(ev_occ_rows).set_index(['Event', 'Compared with year before'])
+```
+
+```{python}
+#| label: fig-within-change
+#| fig-cap: "Change in job satisfaction from the previous year. Dots: mean change of the same persons (who answered in both years), with 95% confidence intervals; orange = event years and the years after (2009–2010, 2015–2016, 2020–2021). Crosses: change of the mean of all respondents, as in the EDA. Dashed line: mean change of the same persons in the other years."
+fig, ax = plt.subplots(figsize=(9, 4))
+for year, row in ev_yearly.iterrows():
+    ax.errorbar(year, row['mean'], yerr=row['ci'], fmt='o', markersize=6, elinewidth=2, capsize=0,
+                color=ORANGE if year in EVENT_YEARS else BLUE)
+ax.plot(ev_yearly.index, ev_yearly['all respondents'], 'x', color=INK_2, markersize=6,
+        label='All respondents (as in the EDA)')
+ax.axhline(0, color=INK_2, linewidth=1)
+ax.axhline(ev_calm_mean, color=INK_2, linewidth=1, linestyle='--', label='Same persons, mean of other years')
+ax.set_xticks(range(2005, 2025, 2))
+ax.set_ylabel('Change in job satisfaction (points)')
+ax.grid(axis='x', visible=False)
+ax.legend(frameon=False, fontsize=8.5, loc='lower left')
+fig.tight_layout()
+plt.show()
+```
+
+**Where the 2014 and 2020 jumps come from.** In the EDA, the mean satisfaction of all respondents rose by 0.08 points in 2014 and by 0.09 points in 2020 (@fig-trend). Among the **same persons**, satisfaction did not rise in either year: −0.06 points in 2014 and +0.00 in 2020 (@fig-within-change). Both jumps therefore come entirely from the **new SHP samples**, whose members were more satisfied than the existing respondents, and not from people becoming more satisfied. In all other years the two measures are close.
+
+**RQ 1.2 – do the event years stand out?** In years without an event, the satisfaction of the same persons falls on average by **0.036 points per year**, and this yearly change varies between years with a standard deviation of 0.027. None of the event years stands out from this pattern: the event years and the years after lie within about two standard deviations of the usual change (from −1.8 for 2021 to +1.4 for 2020), and the most unusual year of the whole period is 2006, which is not an event year.
+
+```{python}
+#| label: tbl-event-windows
+#| tbl-cap: "Change in job satisfaction of the persons observed in all three years of each event window, compared with the year before the event (paired t-test, 95% confidence interval and Cohen's d). Last column: the same comparison for the means of all respondents, as in the EDA."
+ev_window_table.round({'Same persons': 3, 'p-value': 3, "Cohen's d": 3, 'All respondents': 3})
+```
+
+The event windows confirm this (@tbl-event-windows):
+
+- **Financial crisis:** −0.04 points in 2009 (not significant) and −0.08 in 2010 (*p* = 0.002).
+- **Franc shock:** −0.04 points in 2015 (*p* = 0.048) and −0.07 in 2016 (*p* < 0.001).
+- **COVID-19:** +0.01 points in 2020 and −0.04 in 2021 (neither significant). The rise of all respondents in 2020 (+0.09) disappears completely for the same persons.
+
+Some of these changes are statistically different from zero, but they are **no larger than the usual decline**: over two years, the same persons lose about 0.07 points even without an event (2 × 0.036). The effect sizes are negligible (|*d*| ≤ 0.06). Job satisfaction of Swiss workers therefore shows **no clear reaction** to any of the three events beyond its slow general decline.
+
+**RQ 1.3 – do occupations react differently?**
+
+```{python}
+#| label: tbl-event-occupations
+#| tbl-cap: "Does the change around each event differ between occupational groups? Same persons as in the previous table (occupation in the year before the event; Armed Forces excluded). Wald F-test that all occupations have the same mean change (robust HC3 standard errors); η² = share of the variance of the individual changes explained by occupation."
+ev_occ_table.round({'F': 2, 'p-value': 3, 'η² (%)': 2})
+```
+
+For none of the three events does the change differ significantly between occupational groups (all *p* ≥ 0.18), and occupation explains less than 0.5% of the variance of the individual changes (@tbl-event-occupations). The larger values of some groups in a single year, such as Agriculture (−0.25 in 2009, −0.24 in 2015), are based on as few as 63 persons and are within the range expected from chance. This confirms the descriptive impression of @sec-eda: around each event, the occupations move together.
+
+**A side result on age.** The same persons become slightly *less* satisfied every year (−0.036 points), although older age groups are *more* satisfied than younger ones (@fig-demographics). Part of the higher satisfaction of older workers may therefore come from **selection**: less satisfied workers may leave their job, retire earlier or leave the panel, so that those who are still working at older ages are the more satisfied ones.
+
+**Limitations of the event analysis.** Only persons who answered in consecutive years are compared; people who lost their job or left the panel, possibly because of a crisis, are not included. Each SHP wave is interviewed over several months, so the interviews of one wave can fall before and after an event. As everywhere in this report, the results are associations: a change in an event year can have other causes than the event.
+
+
+```{python}
+#| label: appendix-plot-functions
+#| code-summary: "Code: functions for the appendix figures"
+def coefficient_plot():
+    """Coefficients of the full model on one scale (dummies: vs reference; numeric: +1 SD)."""
+    ci = full_model.conf_int()
+    coefs = pd.DataFrame({'Coefficient': full_model.params, 'CI low': ci[0], 'CI high': ci[1]}).drop(index='const')
+    coefs = coefs.loc[~coefs.index.str.startswith('year_cat')]
+    numeric = [v for v in VARIABLES if pd.api.types.is_numeric_dtype(panel[v]) and panel[v].nunique() > 2]
+    sd = panel[numeric].std()
+    for v in numeric:
+        coefs.loc[v] *= sd[v]
+    blocks = [BLOCK_OF[t.split(': ')[0]] for t in coefs.index]
+    names = [f"{LABEL[t.split(': ')[0]]}: {t.split(': ')[1]}" if ': ' in t
+             else f"{LABEL[t]} (+1 SD = {sd[t]:.1f})" if t in numeric else f"{LABEL[t]} (yes vs no)"
+             for t in coefs.index]
+    coefs.index, coefs['block'] = names, blocks
+    fig, ax = plt.subplots(figsize=(8.5, 10.5))
+    y, ticks, labels, xmin = 0, [], [], -0.8
+    for block in ['Subjective conditions and health', 'Objective job characteristics', 'Occupation', 'Demographics']:
+        part = coefs[coefs['block'] == block].sort_values('Coefficient')
+        ax.text(xmin, y + len(part) - 0.3, block, fontsize=9.5, fontweight='bold', color=INK, va='bottom')
+        for name, row in part.iterrows():
+            color = BLUE if row['Coefficient'] > 0 else ORANGE
+            ax.plot([row['CI low'], row['CI high']], [y, y], color=color, linewidth=2)
+            ax.plot(row['Coefficient'], y, 'o', color=color, markersize=6)
+            ticks.append(y); labels.append(name); y += 1
+        y += 1.6
+    ax.axvline(0, color=INK_2, linewidth=1)
+    ax.set_yticks(ticks, labels, fontsize=8.5)
+    ax.set_xlim(xmin, 0.8)
+    ax.grid(axis='y', visible=False)
+    ax.set_xlabel('Difference in job satisfaction (points on the 0–10 scale), 95% CI\n'
+                  'Reference: 35–44, man, Zurich, Professionals, permanent contract')
+    fig.tight_layout()
+    plt.show()
+
+
+def residual_plots():
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.6))
+    axes[0].hexbin(full_model.fittedvalues, resid, gridsize=45, cmap='Blues', mincnt=1, bins='log')
+    axes[0].axhline(0, color=INK_2, linewidth=1)
+    axes[0].set_xlabel('Fitted values'); axes[0].set_ylabel('Residuals')
+    axes[1].hist(resid, bins=60, color=BLUE)
+    axes[1].set_xlabel('Residuals'); axes[1].set_ylabel('Observations')
+    sm.qqplot(resid.sample(5000, random_state=42), line='s', ax=axes[2], markersize=2, alpha=0.5,
+              markerfacecolor=BLUE, markeredgecolor=BLUE)
+    axes[2].get_lines()[1].set_color(INK_2)
+    for ax, title in zip(axes, ['Residuals vs fitted', 'Distribution of residuals', 'Normal Q-Q plot']):
+        ax.set_title(title, fontsize=10, loc='left')
+        ax.grid(False)
+    fig.tight_layout()
+    plt.show()
+
+
+def k_choice_plot():
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.6))
+    for ax, col in zip(axes, ['Inertia', 'Silhouette']):
+        ax.plot(k_scores.index, k_scores[col], color=BLUE, marker='o', linewidth=2, markersize=6)
+        ax.plot(4, k_scores.loc[4, col], 'o', color=ORANGE, markersize=10, zorder=3)
+        ax.set_xlabel('Number of clusters (k)')
+        ax.set_title(col, fontsize=10, loc='left')
+        ax.grid(axis='x', visible=False)
+    axes[1].text(4.15, k_scores.loc[4, 'Silhouette'] + 0.005, 'k = 4 (chosen)', color=INK_2, fontsize=9)
+    fig.tight_layout()
+    plt.show()
+```

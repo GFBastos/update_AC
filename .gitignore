@@ -1,0 +1,15 @@
+# SHP data: not allowed to be shared (SWISSUbase user agreement)
+data/raw/
+data/processed/
+*.dta
+*.pkl
+swissubase_*/
+
+# Python and Jupyter temporary files
+__pycache__/
+.ipynb_checkpoints/
+
+# Quarto temporary files
+report/*_files/
+report/.quarto/
+.quarto/

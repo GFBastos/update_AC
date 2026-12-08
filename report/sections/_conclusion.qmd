@@ -1,0 +1,33 @@
+# Conclusion {#sec-conclusion}
+
+**Summary of the results.**
+
+- **Overall:** job satisfaction among Swiss workers is high (between 7.8 and 8.2 out of 10 in every year, with 8 as the most common answer) and has slowly declined since 2004 (about −0.4 points in total).
+- **RQ 1.1 – differences between groups:** the descriptive differences between occupations, age groups, regions and sexes are small, at most about half a point, and together with the survey year these variables explain only 3% of the variation in job satisfaction.
+  - **Age** is the only demographic variable with a substantial weight: satisfaction rises with age, possibly in part because less satisfied workers leave their job or the panel (@sec-events).
+  - **Women** report higher satisfaction than men, more clearly so at equal levels of stress, exhaustion and health (+0.22 points).
+  - **Agriculture** owes its top position to self-employment.
+  - **Lake Geneva's** lower satisfaction disappears once work stress is taken into account (part of this stress gap may reflect how stress is reported in French), while **Ticino** is above Zurich once all other variables are held constant.
+  - **Clerical support** remains the least satisfied occupation in all models.
+- **RQ 1.2 – economic events:** comparing the same persons over time, job satisfaction shows no clear reaction to the financial crisis, the franc shock or the COVID-19 pandemic: the changes in the event years are no larger than the usual decline of about 0.04 points per year. The two jumps visible in the yearly means (2014 and 2020) come entirely from the new SHP samples, not from people becoming more satisfied.
+- **RQ 1.3 – occupations across economic periods:** the occupational groups react in the same way to all three events; occupation explains less than 0.5% of the individual changes around them.
+- **RQ 2 – what weighs most:** about two thirds of the explained variance comes from how the job is experienced: perceived job insecurity, exhaustion after work, stress and health. Occupation (3%), income, working hours and education weigh very little. Among the facets of job satisfaction, interest in tasks weighs most and income least.
+- **RQ 3 – satisfaction profiles:** workers fall into four profiles. One worker in six is *engaged but underpaid*: satisfied with the tasks and colleagues but clearly not with the pay, and still more satisfied overall than workers who are moderately satisfied with everything. The *dissatisfied on most aspects* (10%) are concentrated in routine occupations and combine stress, exhaustion and job insecurity.
+
+**Implications for management.** The results point to the dimensions where satisfaction differs most: perceived job security, workload and the interest of the tasks, rather than pay level or occupation. The two least satisfied profiles call for different responses: pay for workers who are engaged but underpaid, working conditions and job security for those dissatisfied with most aspects. For policymakers, the average job satisfaction of those who stayed in work was stable through the three crises.
+
+**Limitations.**
+
+- **Associations, not causes:** in particular, the subjective variables can be both causes and consequences of (dis)satisfaction.
+- **Unexplained variation:** the models explain 15% of the variation; personality and the content of the job are not measured.
+- **Complete cases:** the regression uses complete cases (83% of the sample), and self-employed workers without an income value are under-represented.
+- **Survey weights:** the results are unweighted. With the SHP cross-sectional weights, mean satisfaction is on average 0.07 points lower (at most 0.17 points in a year), so the sample is slightly more satisfied than the population; the gap grows over time, which fits the selection of more satisfied workers in the panel. The downward trend and the main group differences are the same: Agriculture remains the most and Clerical support the least satisfied occupation, the age gradient, the gap between women and men and the low satisfaction in the Lake Geneva region are unchanged; only groups that are already very close change their order.
+- **Region:** region refers to the place of residence rather than of work.
+- **Clusters:** the clusters are only moderately separated and describe typical profiles rather than distinct types.
+- **Panel attrition:** the event analysis compares persons who answered in consecutive years; people who lost their job or left the panel, possibly because of a crisis, are not included.
+
+**Future work.**
+
+- **Changes within the same person:** fixed-effects models comparing each worker with themselves over time would remove stable personal characteristics such as personality, which the present models cannot measure.
+- **Economic context:** adding regional unemployment statistics from the Federal Statistical Office would measure the economic environment directly, instead of through the timing of the events.
+- **Causal designs:** methods that exploit sudden changes (for example comparing workers more and less exposed to the franc shock, such as those in export-oriented industries) could move from associations towards causal effects.

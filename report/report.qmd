@@ -1,0 +1,169 @@
+---
+title: "Job Satisfaction in Switzerland: Occupational Differences and Economic Events (2004–2024)"
+subtitle: "Final report – Data Science Methods for Management, Groupe AC"
+author:
+ - Baerfuss, Dylan
+ - Bastos, Guilherme
+ - Magouh, Amine
+ - Righini, Francesco
+institute: University of Lausanne, HEC Lausanne
+date: today
+title-block-banner: "#0095C8" # chosen for the university of lausanne
+toc-location: right
+bibliography: references.bib
+csl: https://raw.githubusercontent.com/citation-style-language/styles/master/apa.csl
+format:
+  ##############################################################################
+  # Use the code below if you want to render html, otherwise just comment it out#
+  html:
+    # if you want to remove the table of contents, set this to false
+    toc: true
+    number-sections: true
+    html-math-method: katex
+    self-contained: true
+    code-overflow: wrap
+    code-fold: true      # Show code but FOLDED (collapsible) in HTML
+    code-tools: true     # Add code tools dropdown menu
+    echo: true           # Show code in HTML (but folded)
+    include-in-header: # add custom css to make the text in the `</> Code` dropdown black
+      text: |
+        <style type="text/css">
+          .quarto-title-banner a {
+            color: #000000;
+          }
+          img.figure-img {
+            max-width: 100%;
+            height: auto;
+          }
+        </style>
+  ##############################################################################
+  # Use the code below if you want to render pdf, otherwise just comment it out#
+  # (PDF needs a LaTeX installation: run `quarto install tinytex` first)
+  # pdf:
+  #      # wrapping the code also in the pdf (otherwise, it overflows)
+  #   toc: false
+  #   echo: false          # HIDE code completely in PDF
+  #   include-in-header:
+  #     text: |
+  #       \usepackage{fvextra}
+  #       \DefineVerbatimEnvironment{Highlighting}{Verbatim}{
+  #         commandchars=\\\{\},
+  #         breaklines, breaknonspaceingroup, breakanywhere
+  #       }
+  ##############################################################################
+  # Use the code below if you want to render docx, otherwise just comment it out#
+  # docx:
+  #   echo: false          # HIDE code completely in DOCX
+  ##############################################################################
+
+jupyter: python3
+abstract: |
+  This report studies how job satisfaction differs between groups of Swiss workers and which characteristics weigh most on it. 
+  Using the Swiss Household Panel (SHP), one consistent dataset is built from the 21 annual waves 2004–2024 (104,686 observations of 18,398 employed respondents)
+  and extended with job characteristics such as contract type, working hours, income, work stress and perceived job insecurity.
+  Job satisfaction is high (between 7.8 and 8.2 on a 0–10 scale in every year) and slowly declining. Demographics, occupation and survey year explain only 3% of its variation. 
+  A dominance analysis of a regression with standard errors clustered by person shows that about two thirds of the explained variance (R² = 0.15) comes from subjective 
+  working conditions and health (perceived unemployment risk, exhaustion after work, stress), while occupation, income and working hours weigh very little. 
+  Among the facets of job satisfaction, interest in tasks weighs most and income least. 
+  A k-means clustering identifies four satisfaction profiles, including a group of workers who are engaged in their tasks but dissatisfied with their pay. 
+  Comparing the same persons over time, job satisfaction shows no clear reaction to the 2009 financial crisis, the 2015 franc shock or the COVID-19 pandemic: 
+  the jumps visible in the yearly means come from new samples entering the panel, and all occupational groups react in the same way. 
+  The results are robust to the SHP survey weights.
+execute:
+  warning: false
+  # Note: echo setting is controlled per-format above (HTML, PDF, DOCX)
+---
+
+<!-- These are your sections -->
+
+{{< include sections/_introduction.qmd >}}
+{{< include sections/_data.qmd >}}
+{{< include sections/_eda.qmd >}}
+{{< include sections/_analysis.qmd >}}
+{{< include sections/_conclusion.qmd >}}
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
+
+# Appendices {.unnumbered}
+
+### Appendix A: Additional Exploratory Plots {#sec-appendix-plots .unnumbered}
+
+```{python}
+#| label: fig-obs-per-year
+#| fig-cap: "Number of observations in the analysis sample per year. The jumps in 2014 and 2020 correspond to the new SHP refreshment samples."
+counts = data.groupby('year').size()
+fig, ax = plt.subplots(figsize=(9, 3.5))
+ax.bar(counts.index, counts.values, color=BLUE, width=0.75)
+ax.set_xticks(range(2004, 2025, 2))
+ax.set_ylabel('Observations')
+ax.grid(axis='x', visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+```{python}
+#| label: fig-coefficients
+#| fig-cap: "Coefficients of the full regression model (full panel, 95% confidence intervals with standard errors clustered by person). Dummies show the difference with the reference category; numeric variables show the effect of a one-standard-deviation increase. Blue = higher satisfaction, orange = lower. Year dummies not shown."
+coefficient_plot()
+```
+
+```{python}
+#| label: fig-residuals
+#| fig-cap: "Residuals of the full regression model: residuals against fitted values, distribution, and normal Q-Q plot (5,000 randomly drawn residuals)."
+residual_plots()
+```
+
+```{python}
+#| label: fig-choice-k
+#| fig-cap: "Choice of the number of clusters: within-cluster sum of squares (inertia) and silhouette score for k = 2 to 8. The chosen k = 4 is highlighted."
+k_choice_plot()
+```
+
+### Appendix B: Complete Code Listings {#sec-appendix-code .unnumbered}
+
+The code of every figure and table in this report can be opened with the **Code** buttons above each figure (or the `</> Code` menu at the top of the page). The complete workflow is split into two notebooks, submitted with this report:
+
+- **`Group_Project_Data_Science__1.ipynb` (data preparation):** loading the 2024 wave, inspection of the SHP missing-value codes, check of all 26 waves, construction of one dataset for 2004–2024 with the household merge, definition of the analysis sample, labels, comparability checks, age groups, event periods and saving of the clean dataset (`shp_analysis_2004_2024.pkl`).
+- **`EDA_Files.ipynb` (exploratory analysis):** all figures of @sec-eda, with observations.
+- **`Analysis_Weights.ipynb` (regression and variable weights):** extraction of the additional SHP variables, nested regressions, dominance analysis, facet weights and model checks, with more detailed tables than in @sec-analysis.
+- **`Analysis_Clustering.ipynb` (satisfaction profiles):** choice of the number of clusters, stability checks and description of the profiles.
+- **`Analysis_Events.ipynb` (economic events):** year-to-year changes of the same persons, event windows and the comparison of occupations (RQ 1.2 and RQ 1.3).
+- **`Analysis_SurveyWeights.ipynb` (survey weights):** weighted and unweighted yearly means and group means with the SHP cross-sectional weights.
+- **`src/shp_extra_variables.py`** reads and recodes the additional SHP variables; **`src/variable_weights.py`** computes the dominance analysis. Both are used directly by this report.
+
+### Appendix C: Supplementary Tables {#sec-appendix-tables .unnumbered}
+
+```{python}
+#| label: tbl-per-year
+#| tbl-cap: "Number of observations and mean job satisfaction per year."
+per_year_table = (data.groupby('year')['job_satisfaction']
+                      .agg(Observations='count', Mean='mean').round(2))
+per_year_table.index.name = 'Year'
+per_year_table
+```
+
+```{python}
+#| label: tbl-occ-shares
+#| tbl-cap: "Share of each occupational group in the sample (%), 2004 and 2024 (Armed Forces excluded)."
+shares = pd.crosstab(data.loc[~data['armed_forces'], 'year'],
+                     data.loc[~data['armed_forces'], 'occupation_name'],
+                     normalize='index') * 100
+occ_table = shares.loc[[2004, 2024]].T.round(1)
+occ_table['Change'] = (occ_table[2024] - occ_table[2004]).round(1)
+occ_table.columns = ['2004', '2024', 'Change']
+occ_table.index.name = 'Occupational group'
+occ_table.sort_values('Change')
+```
+
+```{python}
+#| label: tbl-events
+#| tbl-cap: "Number of observations and mean job satisfaction in each event window."
+event_table = (data.dropna(subset=['event'])
+                   .groupby(['event', 'phase'], observed=True)['job_satisfaction']
+                   .agg(Observations='count', Mean='mean').round(2))
+event_table.index.names = ['Event', 'Phase']
+event_table
+```
